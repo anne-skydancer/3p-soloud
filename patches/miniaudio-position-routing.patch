@@ -1,21 +1,20 @@
 diff --git a/src/backend/miniaudio/soloud_miniaudio.cpp b/src/backend/miniaudio/soloud_miniaudio.cpp
-index dcfe6e0..f169f5b 100644
+index dcfe6e0..2b18a3f 100644
 --- a/src/backend/miniaudio/soloud_miniaudio.cpp
 +++ b/src/backend/miniaudio/soloud_miniaudio.cpp
-@@ -52,16 +52,170 @@ namespace SoLoud
+@@ -44,6 +44,7 @@ namespace SoLoud
+ #define MA_NO_FLAC
+ #define MA_NO_MP3
+ #include "miniaudio.h"
++#include "soloud_miniaudio_plan.h"
+ #include <math.h>
+ 
+ namespace SoLoud
+@@ -52,16 +53,172 @@ namespace SoLoud
      ma_device_id gSoloudRequestedDeviceId;
      bool gSoloudUseRequestedDeviceId = false;
  
-+    /* Vulkanstorm change (3p-soloud r6): the layout SoLoud mixes in (its channel count and the speaker each channel drives)
-+       and how it reaches the device. SoLoud channel i is written to device channel route[i]; every
-+       other device channel stays silent. */
-+    struct SoloudMiniaudioPlan
-+    {
-+        unsigned int channels;     // SoLoud's channel count N: 1, 2, 3, 4, 5, 6 or 8
-+        unsigned int route[8];     // device channel that SoLoud channel i drives
-+        float positions[8][3];     // speaker vector used for SoLoud channel i
-+        bool identity;             // N equals the device channel count and route[i] == i
-+    };
++    /* Vulkanstorm change (3p-soloud r6): the layout plan (struct SoloudMiniaudioPlan, in soloud_miniaudio_plan.h) in use. */
 +    SoloudMiniaudioPlan gSoloudPlan = { 2, { 0, 1, 0, 0, 0, 0, 0, 0 }, { { 2, 0, 1 }, { -2, 0, 1 } }, true };
 +
 +    /* Vulkanstorm change (3p-soloud r6): chooses the layout for a requested count and a device channel map. Pure: no device needed. */
@@ -46,6 +45,15 @@ index dcfe6e0..f169f5b 100644
 +        if (!map || ma_channel_map_blank(aDeviceChannels, map))
 +        {
 +            ma_get_standard_channel_map(ma_standard_channel_map_default, aDeviceChannels, standard);
++            // miniaudio's default 4-channel map is FL FR FC BC. When the user asked for Quad or 4.1 and
++            // the device did not say what its 4 channels are, read them as quad (FL FR BL BR) instead.
++            if (aDeviceChannels == 4 && (aRequested == 4 || aRequested == 5))
++            {
++                standard[0] = MA_CHANNEL_FRONT_LEFT;
++                standard[1] = MA_CHANNEL_FRONT_RIGHT;
++                standard[2] = MA_CHANNEL_BACK_LEFT;
++                standard[3] = MA_CHANNEL_BACK_RIGHT;
++            }
 +            map = standard;
 +        }
 +        int at[MA_CHANNEL_POSITION_COUNT];
@@ -133,6 +141,8 @@ index dcfe6e0..f169f5b 100644
 +        }
 +    }
 +
++    /* Vulkanstorm change (3p-soloud r6): the callback mixes straight into the output when the plan is the identity (the path
++       the earlier patch had), and otherwise scatters SoLoud's channels to their device speakers. */
      void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
      {
          SoLoud::Soloud *soloud = (SoLoud::Soloud *)pDevice->pUserData;
@@ -154,7 +164,7 @@ index dcfe6e0..f169f5b 100644
 +        /* Vulkanstorm change (3p-soloud r6): SoLoud mixes plan.channels channels into a scratch buffer (one device per process, so a static one is
 +           safe); each channel is copied to its device speaker and the other device channels are zeroed. */
 +        static float scratch[1024 * 8];
-+        const unsigned int n = plan.channels;
++        const unsigned int n = plan.channels > 8 ? 8 : plan.channels;
          while (remaining > 0)
          {
              const ma_uint32 frames = remaining > 1024 ? 1024 : remaining;
@@ -175,7 +185,7 @@ index dcfe6e0..f169f5b 100644
              remaining -= frames;
          }
      }
-@@ -91,14 +245,20 @@ namespace SoLoud
+@@ -91,14 +248,20 @@ namespace SoLoud
              return UNKNOWN_ERROR;
          }
  
@@ -199,3 +209,36 @@ index dcfe6e0..f169f5b 100644
  
          aSoloud->mBackendCleanupFunc = soloud_miniaudio_deinit;
  
+diff --git a/src/backend/miniaudio/soloud_miniaudio_plan.h b/src/backend/miniaudio/soloud_miniaudio_plan.h
+new file mode 100644
+index 0000000..e48a0ef
+--- /dev/null
++++ b/src/backend/miniaudio/soloud_miniaudio_plan.h
+@@ -0,0 +1,27 @@
++/* Vulkanstorm change (3p-soloud r6): new file. The speaker layout plan of the miniaudio backend
++   (patches/miniaudio-position-routing.patch). Shared by the backend and the package tests. */
++#ifndef SOLOUD_MINIAUDIO_PLAN_H
++#define SOLOUD_MINIAUDIO_PLAN_H
++
++#include "miniaudio.h"
++
++namespace SoLoud
++{
++    // The layout SoLoud mixes in and how it reaches the device. SoLoud channel i is written to
++    // device channel route[i]; every other device channel stays silent.
++    struct SoloudMiniaudioPlan
++    {
++        unsigned int channels;     // SoLoud's channel count N: 1, 2, 3, 4, 5, 6 or 8
++        unsigned int route[8];     // device channel that SoLoud channel i drives
++        float positions[8][3];     // speaker vector used for SoLoud channel i
++        bool identity;             // N equals the device channel count and route[i] == i
++    };
++    // The plan in use by the running device callback.
++    extern SoloudMiniaudioPlan gSoloudPlan;
++    // Chooses the layout for a requested channel count (0 = automatic) and a device channel map. Pure.
++    void soloud_miniaudio_plan(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, SoloudMiniaudioPlan *aPlan);
++    // The device data callback.
++    void soloud_miniaudio_audiomixer(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount);
++}
++
++#endif

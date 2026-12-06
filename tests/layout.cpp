@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: Zlib
 // Vulkanstorm change (3p-soloud r6): table test of the speaker layout choice,
 // (requested count, device channel map) -> (SoLoud channel count, route, speaker positions).
-#include "plan.h"
+#include "soloud_miniaudio_plan.h"
 #include <cstdio>
 #include <vector>
 
@@ -33,6 +34,17 @@ namespace
     const Map BLANK4 = { NONE, NONE, NONE, NONE };
     const Map BLANK6 = { NONE, NONE, NONE, NONE, NONE, NONE };
 
+    // Speaker vectors of SoLoud's channels: front z = 1, LFE null, side z = 0, back z = -1
+    struct Vec3 { float x, y, z; };
+    typedef std::vector<Vec3> Pos;
+    const Vec3 vFL = { 2, 0, 1 }, vFR = { -2, 0, 1 }, vFC = { 0, 0, 1 }, vLFE = { 0, 0, 0 },
+        vSL = { 2, 0, 0 }, vSR = { -2, 0, 0 }, vBL = { 2, 0, -1 }, vBR = { -2, 0, -1 };
+    const Pos Z1 = { vFC }, Z2 = { vFL, vFR }, Z3 = { vFL, vFR, vLFE },
+        Z4B = { vFL, vFR, vBL, vBR }, Z4S = { vFL, vFR, vSL, vSR },
+        Z5B = { vFL, vFR, vLFE, vBL, vBR }, Z5S = { vFL, vFR, vLFE, vSL, vSR },
+        Z6B = { vFL, vFR, vFC, vLFE, vBL, vBR }, Z6S = { vFL, vFR, vFC, vLFE, vSL, vSR },
+        Z8 = { vFL, vFR, vFC, vLFE, vSL, vSR, vBL, vBR };
+
     struct Case
     {
         const char *name;
@@ -41,14 +53,9 @@ namespace
         unsigned int mapChannels;
         unsigned int channels;   // expected N
         std::vector<unsigned int> route;
-        std::vector<float> z;    // expected speaker z per SoLoud channel
+        Pos z;                   // expected speaker vector per SoLoud channel
         bool identity;
     };
-
-    // z values of SoLoud's channels: front 1, LFE 0, side 0, back -1
-    const std::vector<float> Z1 = { 1 }, Z2 = { 1, 1 }, Z3 = { 1, 1, 0 }, Z4B = { 1, 1, -1, -1 }, Z4S = { 1, 1, 0, 0 },
-        Z5B = { 1, 1, 0, -1, -1 }, Z5S = { 1, 1, 0, 0, 0 }, Z6B = { 1, 1, 1, 0, -1, -1 }, Z6S = { 1, 1, 1, 0, 0, 0 },
-        Z8 = { 1, 1, 1, 0, 0, 0, -1, -1 };
 
     const Case cases[] = {
         // Automatic (0): the largest layout the device has
@@ -96,6 +103,13 @@ namespace
         { "blank 6",                0, &BLANK6, 0, 6, { 0, 1, 2, 3, 4, 5 },    Z6S, true },
         { "null map, 2",            0, nullptr, 2, 2, { 0, 1 },                Z2,  true },
         { "null map, 6",            0, nullptr, 6, 6, { 0, 1, 2, 3, 4, 5 },    Z6S, true },
+        // A blank 4-channel map is FL FR FC BC (miniaudio's default) unless Quad or 4.1 was requested
+        { "blank 4, quad requested", 4, &BLANK4, 0, 4, { 0, 1, 2, 3 },         Z4B, true },
+        { "blank 4, 4.1 requested", 5, &BLANK4, 0, 4, { 0, 1, 2, 3 },          Z4B, true },
+        { "blank 4, 5.1 requested", 6, &BLANK4, 0, 2, { 0, 1 },                Z2,  false },
+        { "blank 4, stereo requested", 2, &BLANK4, 0, 2, { 0, 1 },             Z2,  false },
+        { "null map, 4, quad",      4, nullptr, 4, 4, { 0, 1, 2, 3 },          Z4B, true },
+        { "blank 6, quad requested", 4, &BLANK6, 0, 4, { 0, 1, 4, 5 },         Z4S, false },
         // Devices without speaker positions: the first channels, in order
         { "unlabelled 3",           0, &AUX3, 0, 2, { 0, 1 },                  Z2,  false },
         { "unlabelled 1",           0, &AUX1M, 0, 1, { 0 },                    Z1,  true },
@@ -112,16 +126,16 @@ int main()
         SoLoud::soloud_miniaudio_plan(c.requested, deviceChannels, c.map ? c.map->data() : nullptr, &plan);
         bool ok = plan.channels == c.channels && plan.identity == c.identity;
         for (unsigned int i = 0; ok && i < c.channels; i++)
-            ok = plan.route[i] == c.route[i] && plan.positions[i][2] == c.z[i] &&
-                (plan.positions[i][0] == 0 || plan.positions[i][0] == 2 || plan.positions[i][0] == -2) && plan.positions[i][1] == 0;
+            ok = plan.route[i] == c.route[i] && plan.positions[i][0] == c.z[i].x &&
+                plan.positions[i][1] == c.z[i].y && plan.positions[i][2] == c.z[i].z;
         if (!ok)
         {
             std::fprintf(stderr, "Layout failed: %s: got N=%u identity=%d route", c.name, plan.channels, (int)plan.identity);
             for (unsigned int i = 0; i < plan.channels; i++)
                 std::fprintf(stderr, " %u", plan.route[i]);
-            std::fprintf(stderr, " z");
+            std::fprintf(stderr, " positions");
             for (unsigned int i = 0; i < plan.channels; i++)
-                std::fprintf(stderr, " %g", plan.positions[i][2]);
+                std::fprintf(stderr, " (%g,%g,%g)", plan.positions[i][0], plan.positions[i][1], plan.positions[i][2]);
             std::fprintf(stderr, "; expected N=%u identity=%d\n", c.channels, (int)c.identity);
             failures++;
         }
