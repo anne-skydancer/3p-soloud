@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Zlib
 // Vulkanstorm change (3p-soloud r6): a source that plays one constant value per channel,
 // at the engine's sample rate, so mixed output can be compared bit for bit.
 #pragma once
