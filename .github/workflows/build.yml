@@ -39,7 +39,7 @@ jobs:
         run: |
           python .github/scripts/buildinfo.py --name soloud --flavour "${{ matrix.platform }}" \
             --upstream-version 202002 --upstream-source "$SOLOUD_UPSTREAM" --upstream-hash "$SOLOUD_UPSTREAM_HASH" \
-            --build-type "Release, static, PIC (miniaudio backend; bounded multichannel and device-selection patches)" \
+            --build-type "Release, static, PIC (miniaudio backend; bounded multichannel, device-selection, LFE-layout and position-routing patches)" \
             --glibc-json glibc.json --option WITH_MINIAUDIO=1 --option WITH_NOSOUND=1 --option WITH_NULL=1
       - name: Package
         run: autobuild package -A 64 -c release --archive-format tzst
@@ -75,7 +75,7 @@ jobs:
         run: |
           python .github/scripts/buildinfo.py --name soloud --flavour linux64-lts \
             --upstream-version 202002 --upstream-source "$SOLOUD_UPSTREAM" --upstream-hash "$SOLOUD_UPSTREAM_HASH" \
-            --build-type "Release, static, PIC (miniaudio backend; bounded multichannel and device-selection patches)" \
+            --build-type "Release, static, PIC (miniaudio backend; bounded multichannel, device-selection, LFE-layout and position-routing patches)" \
             --glibc-json glibc.json --option WITH_MINIAUDIO=1 --option WITH_NOSOUND=1 --option WITH_NULL=1
       - name: Package
         run: autobuild package -A 64 -c release --archive-format tzst

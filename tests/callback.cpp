@@ -1,31 +1,22 @@
 #include "soloud.h"
 #include "miniaudio.h"
+#include "plan.h"
+#include "test_source.h"
 #include <algorithm>
 #include <cstdio>
 #include <vector>
 
 namespace SoLoud
 {
-    void soloud_miniaudio_audiomixer(ma_device*, void*, const void*, ma_uint32);
     extern ma_device_id gSoloudRequestedDeviceId;
     extern bool gSoloudUseRequestedDeviceId;
 }
 
-int main()
+namespace
 {
-    SoLoud::gSoloudRequestedDeviceId = {};
-    if (SoLoud::gSoloudUseRequestedDeviceId)
+    // The callback must fill 'frames' frames of 'channels' channels and touch nothing else.
+    bool callbackFills(SoLoud::Soloud &engine, unsigned int channels, bool expectSound, const SoLoud::SoloudMiniaudioPlan &plan)
     {
-        return 1;
-    }
-    for (unsigned int channels : {2u, 6u, 8u})
-    {
-        SoLoud::Soloud engine;
-        if (engine.init(0, SoLoud::Soloud::NULLDRIVER, 48000, 1024, channels) != SoLoud::SO_NO_ERROR)
-        {
-            std::fprintf(stderr, "Offline mixer initialization failed\n");
-            return 1;
-        }
         ma_device device = {};
         device.pUserData = &engine;
         device.playback.channels = channels;
@@ -37,15 +28,96 @@ int main()
             const auto end = output.end() - 16;
             const bool guards = std::all_of(output.begin(), begin, [](float value) { return value == 1234.0f; }) &&
                 std::all_of(end, output.end(), [](float value) { return value == 1234.0f; });
-            const bool silence = std::all_of(begin, end, [](float value) { return value == 0.0f; });
-            if (!guards || !silence)
+            if (!guards)
             {
-                std::fprintf(stderr, "Callback failed: %u channels, %u frames\n", channels, frames);
-                return 1;
+                std::fprintf(stderr, "Callback failed: %u channels, %u frames: guard samples were written\n", channels, frames);
+                return false;
             }
+            if (!expectSound)
+            {
+                if (!std::all_of(begin, end, [](float value) { return value == 0.0f; }))
+                {
+                    std::fprintf(stderr, "Callback failed: %u channels, %u frames: not silent\n", channels, frames);
+                    return false;
+                }
+                continue;
+            }
+            // A mono voice at full pan: every routed device channel carries 0.5 * 0.95, the others exactly 0.
+            // The first frames of the very first call ramp, so only the frames after the first block count.
+            const float want = 0.5f * 0.95f;
+            for (ma_uint32 f = 1024; f < frames; f++)
+                for (unsigned int c = 0; c < channels; c++)
+                {
+                    bool routed = false;
+                    for (unsigned int i = 0; i < plan.channels; i++)
+                        routed = routed || plan.route[i] == c;
+                    const float got = output[16 + static_cast<size_t>(f) * channels + c];
+                    if (got != (routed ? want : 0.0f))
+                    {
+                        std::fprintf(stderr, "Callback failed: %u device channels, frame %u channel %u: got %.9g want %.9g\n",
+                            channels, f, c, got, routed ? want : 0.0f);
+                        return false;
+                    }
+                }
         }
+        return true;
+    }
+}
+
+int main()
+{
+    SoLoud::gSoloudRequestedDeviceId = {};
+    if (SoLoud::gSoloudUseRequestedDeviceId)
+    {
+        return 1;
+    }
+    // Plain device order: the engine mixes straight into the output (the identity path)
+    for (unsigned int channels : {2u, 6u, 8u})
+    {
+        SoLoud::Soloud engine;
+        if (engine.init(0, SoLoud::Soloud::NULLDRIVER, 48000, 1024, channels) != SoLoud::SO_NO_ERROR)
+        {
+            std::fprintf(stderr, "Offline mixer initialization failed\n");
+            return 1;
+        }
+        SoLoud::gSoloudPlan.channels = channels;
+        SoLoud::gSoloudPlan.identity = true;
+        for (unsigned int i = 0; i < 8; i++)
+            SoLoud::gSoloudPlan.route[i] = i;
+        if (!callbackFills(engine, channels, false, SoLoud::gSoloudPlan))
+            return 1;
         engine.deinit();
     }
-    std::puts("PASS: callback fills stereo/5.1/7.1 output and preserves guard samples.");
+    // Scatter into 2 to 12 device channels, in the Windows order, automatic and Stereo requested
+    for (unsigned int deviceChannels = 2; deviceChannels <= 12; deviceChannels++)
+    {
+        for (unsigned int requested : {0u, 2u, 3u, 5u})
+        {
+            ma_channel map[MA_MAX_CHANNELS];
+            ma_get_standard_channel_map(ma_standard_channel_map_microsoft, deviceChannels, map);
+            SoLoud::SoloudMiniaudioPlan plan = {};
+            SoLoud::soloud_miniaudio_plan(requested, deviceChannels, map, &plan);
+            SoLoud::gSoloudPlan = plan;
+            SoLoud::Soloud engine;
+            if (engine.init(0, SoLoud::Soloud::NULLDRIVER, 48000, 1024, plan.channels) != SoLoud::SO_NO_ERROR)
+            {
+                std::fprintf(stderr, "Offline mixer initialization failed for %u channels\n", plan.channels);
+                return 1;
+            }
+            if (!callbackFills(engine, deviceChannels, false, plan))
+                return 1;
+            {
+                const float value = 0.5f;
+                ConstSource source(1, &value);
+                const SoLoud::handle h = engine.play(source, 1.0f, 0.0f, true);
+                engine.setPanAbsolute(h, 1.0f, 1.0f);
+                engine.setPause(h, false);
+                if (!callbackFills(engine, deviceChannels, true, plan))
+                    return 1;
+            }
+            engine.deinit();
+        }
+    }
+    std::puts("PASS: callback fills 2 to 12 device channels, routes by position and preserves guard samples.");
     return 0;
 }

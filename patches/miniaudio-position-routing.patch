@@ -1,0 +1,201 @@
+diff --git a/src/backend/miniaudio/soloud_miniaudio.cpp b/src/backend/miniaudio/soloud_miniaudio.cpp
+index dcfe6e0..f169f5b 100644
+--- a/src/backend/miniaudio/soloud_miniaudio.cpp
++++ b/src/backend/miniaudio/soloud_miniaudio.cpp
+@@ -52,16 +52,170 @@ namespace SoLoud
+     ma_device_id gSoloudRequestedDeviceId;
+     bool gSoloudUseRequestedDeviceId = false;
+ 
++    /* Vulkanstorm change (3p-soloud r6): the layout SoLoud mixes in (its channel count and the speaker each channel drives)
++       and how it reaches the device. SoLoud channel i is written to device channel route[i]; every
++       other device channel stays silent. */
++    struct SoloudMiniaudioPlan
++    {
++        unsigned int channels;     // SoLoud's channel count N: 1, 2, 3, 4, 5, 6 or 8
++        unsigned int route[8];     // device channel that SoLoud channel i drives
++        float positions[8][3];     // speaker vector used for SoLoud channel i
++        bool identity;             // N equals the device channel count and route[i] == i
++    };
++    SoloudMiniaudioPlan gSoloudPlan = { 2, { 0, 1, 0, 0, 0, 0, 0, 0 }, { { 2, 0, 1 }, { -2, 0, 1 } }, true };
++
++    /* Vulkanstorm change (3p-soloud r6): chooses the layout for a requested count and a device channel map. Pure: no device needed. */
++    void soloud_miniaudio_plan(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, SoloudMiniaudioPlan *aPlan)
++    {
++        enum { FL, FR, FC, LFE, SL, SR, BL, BR, KINDS };
++        // Speaker vectors, as SoLoud's own layouts (side z = 0, back z = -1).
++        static const float kind_pos[KINDS][3] = {
++            { 2, 0, 1 }, { -2, 0, 1 }, { 0, 0, 1 }, { 0, 0, 0 },
++            { 2, 0, 0 }, { -2, 0, 0 }, { 2, 0, -1 }, { -2, 0, -1 } };
++        // Layouts in SoLoud's channel order. A rear pair (BL, BR) of the 5.1, 4.1 and Quad layouts
++        // may be driven by the device's back pair or, failing that, its side pair.
++        struct Layout { unsigned int channels; unsigned int kinds[8]; };
++        static const Layout layouts[] = {
++            { 8, { FL, FR, FC, LFE, SL, SR, BL, BR } },
++            { 6, { FL, FR, FC, LFE, BL, BR } },
++            { 5, { FL, FR, LFE, BL, BR } },
++            { 4, { FL, FR, BL, BR } },
++            { 3, { FL, FR, LFE } },
++            { 2, { FL, FR } },
++            { 1, { FC } } };
++        const unsigned int layoutCount = sizeof(layouts) / sizeof(layouts[0]);
++
++        if (aDeviceChannels > MA_MAX_CHANNELS)
++            aDeviceChannels = MA_MAX_CHANNELS;
++        ma_channel standard[MA_MAX_CHANNELS];
++        const ma_channel *map = aDeviceMap;
++        if (!map || ma_channel_map_blank(aDeviceChannels, map))
++        {
++            ma_get_standard_channel_map(ma_standard_channel_map_default, aDeviceChannels, standard);
++            map = standard;
++        }
++        int at[MA_CHANNEL_POSITION_COUNT];
++        for (unsigned int i = 0; i < MA_CHANNEL_POSITION_COUNT; i++)
++            at[i] = -1;
++        for (unsigned int i = 0; i < aDeviceChannels; i++)
++            if (map[i] < MA_CHANNEL_POSITION_COUNT && at[map[i]] < 0)
++                at[map[i]] = (int)i;
++        const bool back = at[MA_CHANNEL_BACK_LEFT] >= 0 && at[MA_CHANNEL_BACK_RIGHT] >= 0;
++        const bool side = at[MA_CHANNEL_SIDE_LEFT] >= 0 && at[MA_CHANNEL_SIDE_RIGHT] >= 0;
++        // A mono device is driven through its mono or its centre speaker.
++        const int mono = at[MA_CHANNEL_MONO] >= 0 ? at[MA_CHANNEL_MONO] : at[MA_CHANNEL_FRONT_CENTER];
++
++        const unsigned int limit = (aRequested == 0 || aRequested > 8) ? 8 : aRequested;
++        // Pass 0: the largest layout with at most `limit` channels that the device has. Pass 1, only
++        // if there is none (Mono requested on a stereo device): the smallest layout above the limit,
++        // so the user is never left without sound.
++        for (unsigned int pass = 0; pass < 2; pass++)
++        {
++            for (unsigned int n = 0; n < layoutCount; n++)
++            {
++                const unsigned int li = (pass == 0) ? n : layoutCount - 1 - n;
++                const Layout &layout = layouts[li];
++                if ((pass == 0) != (layout.channels <= limit))
++                    continue;
++                int route[8];
++                float positions[8][3];
++                bool ok = true;
++                for (unsigned int i = 0; i < layout.channels && ok; i++)
++                {
++                    int dev = -1;
++                    unsigned int kind = layout.kinds[i];
++                    switch (kind)
++                    {
++                    case FL: dev = at[MA_CHANNEL_FRONT_LEFT]; break;
++                    case FR: dev = at[MA_CHANNEL_FRONT_RIGHT]; break;
++                    case FC: dev = (layout.channels == 1) ? mono : at[MA_CHANNEL_FRONT_CENTER]; break;
++                    case LFE: dev = at[MA_CHANNEL_LFE]; break;
++                    case SL: dev = at[MA_CHANNEL_SIDE_LEFT]; break;
++                    case SR: dev = at[MA_CHANNEL_SIDE_RIGHT]; break;
++                    case BL:
++                    case BR:
++                        if (layout.channels == 8 || back)
++                        {
++                            dev = at[kind == BL ? MA_CHANNEL_BACK_LEFT : MA_CHANNEL_BACK_RIGHT];
++                        }
++                        else if (side)
++                        {
++                            dev = at[kind == BL ? MA_CHANNEL_SIDE_LEFT : MA_CHANNEL_SIDE_RIGHT];
++                            kind = (kind == BL) ? SL : SR; // the speaker actually used sits at the side
++                        }
++                        break;
++                    }
++                    if (dev < 0)
++                        ok = false;
++                    route[i] = dev;
++                    for (unsigned int k = 0; k < 3; k++)
++                        positions[i][k] = kind_pos[kind][k];
++                }
++                if (!ok)
++                    continue;
++                aPlan->channels = layout.channels;
++                aPlan->identity = (layout.channels == aDeviceChannels);
++                for (unsigned int i = 0; i < 8; i++)
++                {
++                    aPlan->route[i] = (i < layout.channels) ? (unsigned int)route[i] : 0;
++                    for (unsigned int k = 0; k < 3; k++)
++                        aPlan->positions[i][k] = (i < layout.channels) ? positions[i][k] : 0;
++                    if (i < layout.channels && route[i] != (int)i)
++                        aPlan->identity = false;
++                }
++                return;
++            }
++        }
++        // Nothing matches (a device whose channels have no speaker positions): drive the first
++        // channels in order as FL/FR, or as mono.
++        const unsigned int n = aDeviceChannels >= 2 ? 2 : 1;
++        aPlan->channels = n;
++        aPlan->identity = (n == aDeviceChannels);
++        for (unsigned int i = 0; i < 8; i++)
++        {
++            aPlan->route[i] = (i < n) ? i : 0;
++            for (unsigned int k = 0; k < 3; k++)
++                aPlan->positions[i][k] = (i < n) ? kind_pos[n == 2 ? i : FC][k] : 0;
++        }
++    }
++
+     void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
+     {
+         SoLoud::Soloud *soloud = (SoLoud::Soloud *)pDevice->pUserData;
+         float *output = (float *)pOutput;
+         ma_uint32 remaining = frameCount;
++        const ma_uint32 deviceChannels = pDevice->playback.channels;
++        const SoloudMiniaudioPlan &plan = gSoloudPlan;
++        if (plan.identity && plan.channels == deviceChannels)
++        {
++            while (remaining > 0)
++            {
++                const ma_uint32 frames = remaining > 1024 ? 1024 : remaining;
++                soloud->mix(output, frames);
++                output += (size_t)frames * deviceChannels;
++                remaining -= frames;
++            }
++            return;
++        }
++        /* Vulkanstorm change (3p-soloud r6): SoLoud mixes plan.channels channels into a scratch buffer (one device per process, so a static one is
++           safe); each channel is copied to its device speaker and the other device channels are zeroed. */
++        static float scratch[1024 * 8];
++        const unsigned int n = plan.channels;
+         while (remaining > 0)
+         {
+             const ma_uint32 frames = remaining > 1024 ? 1024 : remaining;
+-            soloud->mix(output, frames);
+-            output += (size_t)frames * pDevice->playback.channels;
++            soloud->mix(scratch, frames);
++            for (ma_uint32 i = 0; i < frames * deviceChannels; i++)
++                output[i] = 0;
++            for (ma_uint32 f = 0; f < frames; f++)
++            {
++                float *dst = output + (size_t)f * deviceChannels;
++                const float *src = scratch + (size_t)f * n;
++                for (unsigned int i = 0; i < n; i++)
++                    if (plan.route[i] < deviceChannels)
++                        dst[plan.route[i]] = src[i];
++            }
++            output += (size_t)frames * deviceChannels;
+             remaining -= frames;
+         }
+     }
+@@ -91,14 +245,20 @@ namespace SoLoud
+             return UNKNOWN_ERROR;
+         }
+ 
+-        const ma_uint32 channels = gDevice.playback.channels;
+-        if (channels != 1 && channels != 2 && channels != 4 && channels != 6 && channels != 8)
++        /* Vulkanstorm change (3p-soloud r6): the device's own channels and map decide SoLoud's layout (aChannels is the requested count, 0 = automatic);
++           the channel-count rejection is gone. The callback receives the device's layout unchanged, so the client
++           channel count must equal the device's. */
++        const ma_uint32 deviceChannels = gDevice.playback.internalChannels;
++        if (deviceChannels == 0 || deviceChannels > MA_MAX_CHANNELS || gDevice.playback.channels != deviceChannels)
+         {
+             ma_device_uninit(&gDevice);
+             return INVALID_PARAMETER;
+         }
++        soloud_miniaudio_plan(aChannels, deviceChannels, gDevice.playback.internalChannelMap, &gSoloudPlan);
+ 
+-        aSoloud->postinit_internal(gDevice.sampleRate, gDevice.playback.internalPeriodSizeInFrames, aFlags, gDevice.playback.channels);
++        aSoloud->postinit_internal(gDevice.sampleRate, gDevice.playback.internalPeriodSizeInFrames, aFlags, gSoloudPlan.channels);
++        for (unsigned int i = 0; i < gSoloudPlan.channels; i++)
++            aSoloud->setSpeakerPosition(i, gSoloudPlan.positions[i][0], gSoloudPlan.positions[i][1], gSoloudPlan.positions[i][2]);
+ 
+         aSoloud->mBackendCleanupFunc = soloud_miniaudio_deinit;
+ 
