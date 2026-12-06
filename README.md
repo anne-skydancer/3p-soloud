@@ -89,29 +89,30 @@ autobuild build -A 64 -c release
 autobuild package -A 64 -c release --archive-format tzst
 ```
 
-The build fetches the pinned source, applies the patch, compiles the library,
-runs the callback regression test, and installs into `stage/`. The package
+The build fetches the pinned source, applies the patches, compiles the library,
+runs the headless tests, and installs into `stage/`. The package
 contains `lib/release/soloud.lib`, `include/soloud/`, license notices, and a
 version record. MiniAudio, NoSound, and the offline Null backend are enabled.
 Headers for unbuilt optional audio sources do not imply compiled support;
 the compiled sources are core, WAV/WAV-stream decoders, and these backends.
 
 Three headless tests run under CTest, without opening an audio device:
-`soloud_callback_test` invokes the real MiniAudio callback for 2 to 12 and 32 device channels (identity
-and scatter paths; per-channel values must arrive at the routed device speaker and nowhere else) with 0, 1, 1,024, 1,025 and 32,769 frame requests, checking guard samples, silence
+`soloud_callback_test` invokes the real MiniAudio callback for 2 to 12 and 32 device channels
+(identity and scatter paths; per-channel values must arrive at the routed device speaker and
+nowhere else) with 0, 1, 1,024, 1,025 and 32,769 frame requests, checking guard samples, silence
 and routing; `soloud_layout_test` checks the layout choice for a table of requested counts and
 device maps, with the full speaker vector of every channel (the owner's cases, back/side
-substitution, mono, 7.1.4, blank maps);
-`soloud_mix_test` mixes on the Null backend at 3 and 5 channels, bit for bit for stereo and mono
-2D voices, for 4, 6 and 8-channel sources into 3 and 5 outputs and 4 into 8, and checks that a positioned voice gives exactly 0 on the LFE at 3, 5, 6 and 8
-channels. They do not qualify live device output or all viewer audio features.
+substitution, mono, 7.1.4, blank maps); `soloud_mix_test` mixes on the Null backend at 3 and 5
+channels, bit for bit for stereo and mono 2D voices, for 4, 6 and 8-channel sources into 3 and 5
+outputs and 4 into 8, and checks that a positioned voice gives exactly 0 on the LFE at 3, 5, 6 and
+8 channels. They do not qualify live device output or all viewer audio features.
 
 Linux uses GCC/Clang, CMake 3.24+, Make, Git and autobuild, with the same build
 commands. It produces position-independent `lib/release/libsoloud.a`; consumers
-must link the platform thread and dynamic-loader libraries. CI builds on ubuntu-latest (Ubuntu 24.04 at the time of writing,
-glibc 2.39) and Windows 2022 and runs the same headless callback test before packaging.
+must link the platform thread and dynamic-loader libraries. CI builds linux64 on ubuntu-26.04,
+linux64-lts in an ubuntu:24.04 container (its glibc requirement must stay at or below 2.39), and
+windows64 on windows-2022, and runs the same headless tests before packaging.
 Linux hardware playback and device switching remain unqualified.
 
-Release publication and
-the viewer autobuild URL/hash entry must use the actual generated archive;
+Release publication and the viewer autobuild URL/hash entry must use the actual generated archive;
 no speculative release URL is provided here.
