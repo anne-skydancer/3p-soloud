@@ -28,8 +28,9 @@ before initialization; the viewer serializes device restarts.
 ## Altered version (package revision 6)
 
 The library distributed by this package is an altered version of SoLoud, not the original
-(zlib licence, clause 2: altered source versions must be plainly marked as such). The hunks added
-by revision 6 carry the comment `Vulkanstorm change (3p-soloud r6)`. The two earlier patches
+(zlib licence, clause 2: altered source versions must be plainly marked as such). The code hunks
+added by revision 6 carry the comment `Vulkanstorm change (3p-soloud r6)`; the one-line
+`#include` of `soloud_miniaudio_plan.h`, a header new in revision 6, has no comment of its own. The two earlier patches
 (`miniaudio-bounded-mix.patch` and `miniaudio-device-selection.patch`, above) carry no in-source
 marker; they are altered code too, and this README is their notice. Please do not report problems
 with this build to the SoLoud authors.
