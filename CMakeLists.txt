@@ -26,6 +26,11 @@ FetchContent_Declare(soloud_source
         "-DSOURCE_DIR=<SOURCE_DIR>"
         "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/miniaudio-position-routing.patch"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/ApplyPatch.cmake"
+        # Vulkanstorm change (3p-soloud r7): the speaker layout accessor (soloud_speaker_layout.h).
+        COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+        "-DSOURCE_DIR=<SOURCE_DIR>"
+        "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/miniaudio-speaker-layout.patch"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/ApplyPatch.cmake"
 )
 FetchContent_MakeAvailable(soloud_source)
 
@@ -67,7 +72,7 @@ install(FILES "${soloud_source_SOURCE_DIR}/src/backend/miniaudio/miniaudio.h"
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" DESTINATION .)
 
 if(BUILD_TESTING)
-    foreach(test_name callback layout mix)
+    foreach(test_name callback layout mix speaker_layout)
         add_executable(soloud_${test_name}_test tests/${test_name}.cpp)
         target_link_libraries(soloud_${test_name}_test PRIVATE soloud)
         target_include_directories(soloud_${test_name}_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -75,4 +80,6 @@ if(BUILD_TESTING)
     add_test(NAME soloud_callback_bounds COMMAND soloud_callback_test)
     add_test(NAME soloud_speaker_layout COMMAND soloud_layout_test)
     add_test(NAME soloud_mix_lfe COMMAND soloud_mix_test)
+    # Vulkanstorm change (3p-soloud r7): the speaker layout accessor test.
+    add_test(NAME soloud_layout_accessor COMMAND soloud_speaker_layout_test)
 endif()
