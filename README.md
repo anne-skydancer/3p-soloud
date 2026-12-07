@@ -124,9 +124,9 @@ device maps, with the full speaker vector of every channel (the owner's cases, b
 substitution, mono, 7.1.4, blank maps); `soloud_mix_test` mixes on the Null backend at 3 and 5
 channels, bit for bit for stereo and mono 2D voices, for 4, 6 and 8-channel sources into 3 and 5
 outputs and 4 into 8, and checks that a positioned voice gives exactly 0 on the LFE at 3, 5, 6 and
-8 channels. `soloud_speaker_layout_test` checks the layout accessor, its snapshot fill and the publish and clear
-of the snapshot (a 5.1 map with 5 requested, blank and null maps, automatic, no device on the Null
-backend). They do not qualify live device output or all viewer audio features.
+8 channels. `soloud_speaker_layout_test` checks the layout accessor, its snapshot fill and the publish
+and clear of the snapshot (a 5.1 map with 5 requested, blank and null maps, automatic, no device on the
+Null backend). They do not qualify live device output or all viewer audio features.
 
 Linux uses GCC/Clang, CMake 3.24+, Make, Git and autobuild, with the same build
 commands. It produces position-independent `lib/release/libsoloud.a`; consumers

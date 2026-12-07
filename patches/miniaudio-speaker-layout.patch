@@ -66,7 +66,7 @@ index 2b18a3f..988d002 100644
  #include "soloud_miniaudio_plan.h"
 +#include "soloud_speaker_layout.h"
  #include <math.h>
-+#include <mutex>
++#include <mutex> // Vulkanstorm change (3p-soloud r7)
  
  namespace SoLoud
  {
@@ -116,7 +116,7 @@ index 2b18a3f..988d002 100644
 -            }
 -            map = standard;
 -        }
-+        const ma_channel *map = soloud_miniaudio_used_map(aRequested, aDeviceChannels, aDeviceMap, standard);
++        const ma_channel *map = soloud_miniaudio_used_map(aRequested, aDeviceChannels, aDeviceMap, standard); // Vulkanstorm change (3p-soloud r7)
          int at[MA_CHANNEL_POSITION_COUNT];
          for (unsigned int i = 0; i < MA_CHANNEL_POSITION_COUNT; i++)
              at[i] = -1;
