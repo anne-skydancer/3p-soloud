@@ -1,0 +1,303 @@
+diff --git a/src/backend/null/soloud_null.cpp b/src/backend/null/soloud_null.cpp
+index 499a8d1..15733d3 100644
+--- a/src/backend/null/soloud_null.cpp
++++ b/src/backend/null/soloud_null.cpp
+@@ -44,7 +44,8 @@ namespace SoLoud
+ 
+     result null_init(Soloud *aSoloud, unsigned int aFlags, unsigned int aSamplerate, unsigned int aBuffer, unsigned int aChannels)
+     {
+-		if (aChannels == 0 || aChannels == 3 || aChannels == 5 || aChannels == 7 || aChannels > MAX_CHANNELS || aBuffer < SAMPLE_GRANULARITY)
++		/* Vulkanstorm change (3p-soloud r6): 3 and 5 channels are accepted. */
++		if (aChannels == 0 || aChannels == 7 || aChannels > MAX_CHANNELS || aBuffer < SAMPLE_GRANULARITY)
+ 			return INVALID_PARAMETER;
+         aSoloud->mBackendData = 0;
+         aSoloud->mBackendCleanupFunc = nullCleanup;
+diff --git a/src/core/soloud.cpp b/src/core/soloud.cpp
+index e254457..177f10c 100644
+--- a/src/core/soloud.cpp
++++ b/src/core/soloud.cpp
+@@ -204,9 +204,10 @@ namespace SoLoud
+ 		mAudioThreadMutex = NULL;
+ 	}
+ 
++	/* Vulkanstorm change (3p-soloud r6): 3 (2.1) and 5 (4.1) output channels are accepted; 7 stays rejected. */
+ 	result Soloud::init(unsigned int aFlags, unsigned int aBackend, unsigned int aSamplerate, unsigned int aBufferSize, unsigned int aChannels)
+ 	{		
+-		if (aBackend >= BACKEND_MAX || aChannels == 3 || aChannels == 5 || aChannels == 7 || aChannels > MAX_CHANNELS)
++		if (aBackend >= BACKEND_MAX || aChannels == 7 || aChannels > MAX_CHANNELS)
+ 			return INVALID_PARAMETER;
+ 
+ 		deinit();
+@@ -624,6 +625,18 @@ namespace SoLoud
+ 			m3dSpeakerPosition[1 * 3 + 1] = 0;
+ 			m3dSpeakerPosition[1 * 3 + 2] = 1;
+ 			break;
++		/* Vulkanstorm change (3p-soloud r6): 2.1 layout: FL, FR, LFE (null vector, like the 5.1 and 7.1 LFE). */
++		case 3:
++			m3dSpeakerPosition[0 * 3 + 0] = 2;
++			m3dSpeakerPosition[0 * 3 + 1] = 0;
++			m3dSpeakerPosition[0 * 3 + 2] = 1;
++			m3dSpeakerPosition[1 * 3 + 0] = -2;
++			m3dSpeakerPosition[1 * 3 + 1] = 0;
++			m3dSpeakerPosition[1 * 3 + 2] = 1;
++			m3dSpeakerPosition[2 * 3 + 0] = 0;
++			m3dSpeakerPosition[2 * 3 + 1] = 0;
++			m3dSpeakerPosition[2 * 3 + 2] = 0;
++			break;
+ 		case 4:
+ 			m3dSpeakerPosition[0 * 3 + 0] = 2;
+ 			m3dSpeakerPosition[0 * 3 + 1] = 0;
+@@ -640,6 +653,24 @@ namespace SoLoud
+ 			m3dSpeakerPosition[3 * 3 + 1] = 0;
+ 			m3dSpeakerPosition[3 * 3 + 2] = -1;
+ 			break;
++		/* Vulkanstorm change (3p-soloud r6): 4.1 layout: FL, FR, LFE (null vector), BL, BR. */
++		case 5:
++			m3dSpeakerPosition[0 * 3 + 0] = 2;
++			m3dSpeakerPosition[0 * 3 + 1] = 0;
++			m3dSpeakerPosition[0 * 3 + 2] = 1;
++			m3dSpeakerPosition[1 * 3 + 0] = -2;
++			m3dSpeakerPosition[1 * 3 + 1] = 0;
++			m3dSpeakerPosition[1 * 3 + 2] = 1;
++			m3dSpeakerPosition[2 * 3 + 0] = 0;
++			m3dSpeakerPosition[2 * 3 + 1] = 0;
++			m3dSpeakerPosition[2 * 3 + 2] = 0;
++			m3dSpeakerPosition[3 * 3 + 0] = 2;
++			m3dSpeakerPosition[3 * 3 + 1] = 0;
++			m3dSpeakerPosition[3 * 3 + 2] = -1;
++			m3dSpeakerPosition[4 * 3 + 0] = -2;
++			m3dSpeakerPosition[4 * 3 + 1] = 0;
++			m3dSpeakerPosition[4 * 3 + 2] = -1;
++			break;
+ 		case 6:
+ 			m3dSpeakerPosition[0 * 3 + 0] = 2;
+ 			m3dSpeakerPosition[0 * 3 + 1] = 0;
+@@ -1258,6 +1289,90 @@ namespace SoLoud
+ 				break;
+ 			}
+ 			break;
++		/* Vulkanstorm change (3p-soloud r6): output case for 3 channels (2.1: FL FR LFE). */
++		case 3:
++			switch (aVoice->mChannels)
++			{
++			case 8: // 8->3, centre folded into the fronts as in 6->4, LFE kept, sides and backs folded into the fronts
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					float s3 = aScratch[aBufferSize * 2 + j];
++					float s4 = aScratch[aBufferSize * 3 + j];
++					float s5 = aScratch[aBufferSize * 4 + j];
++					float s6 = aScratch[aBufferSize * 5 + j];
++					float s7 = aScratch[aBufferSize * 6 + j];
++					float s8 = aScratch[aBufferSize * 7 + j];
++					float c = s3 * 0.7f;
++					aBuffer[j + 0] += (s1 + (s5 + s7) * 0.25f) * pan[0] + c;
++					aBuffer[j + aBufferSize] += (s2 + (s6 + s8) * 0.25f) * pan[1] + c;
++					aBuffer[j + aBufferSize * 2] += s4 * pan[2];
++				}
++				break;
++			case 6: // 6->3, centre folded into the fronts as in 6->4, LFE kept, backs folded into the fronts
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					float s3 = aScratch[aBufferSize * 2 + j];
++					float s4 = aScratch[aBufferSize * 3 + j];
++					float s5 = aScratch[aBufferSize * 4 + j];
++					float s6 = aScratch[aBufferSize * 5 + j];
++					float c = s3 * 0.7f;
++					aBuffer[j + 0] += (s1 + s5 * 0.5f) * pan[0] + c;
++					aBuffer[j + aBufferSize] += (s2 + s6 * 0.5f) * pan[1] + c;
++					aBuffer[j + aBufferSize * 2] += s4 * pan[2];
++				}
++				break;
++			case 4: // 4->3, LFE as in 4->6, backs folded into the fronts
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					float s3 = aScratch[aBufferSize * 2 + j];
++					float s4 = aScratch[aBufferSize * 3 + j];
++					aBuffer[j + 0] += (s1 + s3 * 0.5f) * pan[0];
++					aBuffer[j + aBufferSize] += (s2 + s4 * 0.5f) * pan[1];
++					aBuffer[j + aBufferSize * 2] += 0.25f * (s1 + s2 + s3 + s4) * pan[2];
++				}
++				break;
++			case 2: // 2->3, LFE = 0.5 (L + R) as in 2->6
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					aBuffer[j + 0] += s1 * pan[0];
++					aBuffer[j + aBufferSize] += s2 * pan[1];
++					aBuffer[j + aBufferSize * 2] += 0.5f * (s1 + s2) * pan[2];
++				}
++				break;
++			case 1: // 1->3
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					float s = aScratch[j];
++					aBuffer[j + 0] += s * pan[0];
++					aBuffer[j + aBufferSize] += s * pan[1];
++					aBuffer[j + aBufferSize * 2] += s * pan[2];
++				}
++				break;
++			}
++			break;
+ 		case 4:
+ 			switch (aVoice->mChannels)
+ 			{
+@@ -1351,6 +1466,110 @@ namespace SoLoud
+ 				break;
+ 			}
+ 			break;
++		/* Vulkanstorm change (3p-soloud r6): output case for 5 channels (4.1: FL FR LFE BL BR). */
++		case 5:
++			switch (aVoice->mChannels)
++			{
++			case 8: // 8->5, centre folded into the fronts as in 6->4, LFE kept
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					pan[3] += pani[3];
++					pan[4] += pani[4];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					float s3 = aScratch[aBufferSize * 2 + j];
++					float s4 = aScratch[aBufferSize * 3 + j];
++					float s5 = aScratch[aBufferSize * 4 + j];
++					float s6 = aScratch[aBufferSize * 5 + j];
++					float s7 = aScratch[aBufferSize * 6 + j];
++					float s8 = aScratch[aBufferSize * 7 + j];
++					float c = s3 * 0.7f;
++					aBuffer[j + 0] += s1 * pan[0] + c;
++					aBuffer[j + aBufferSize] += s2 * pan[1] + c;
++					aBuffer[j + aBufferSize * 2] += s4 * pan[2];
++					aBuffer[j + aBufferSize * 3] += 0.5f * (s5 + s7) * pan[3];
++					aBuffer[j + aBufferSize * 4] += 0.5f * (s6 + s8) * pan[4];
++				}
++				break;
++			case 6: // 6->5, centre folded into the fronts as in 6->4, LFE kept
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					pan[3] += pani[3];
++					pan[4] += pani[4];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					float s3 = aScratch[aBufferSize * 2 + j];
++					float s4 = aScratch[aBufferSize * 3 + j];
++					float s5 = aScratch[aBufferSize * 4 + j];
++					float s6 = aScratch[aBufferSize * 5 + j];
++					float c = s3 * 0.7f;
++					aBuffer[j + 0] += s1 * pan[0] + c;
++					aBuffer[j + aBufferSize] += s2 * pan[1] + c;
++					aBuffer[j + aBufferSize * 2] += s4 * pan[2];
++					aBuffer[j + aBufferSize * 3] += s5 * pan[3];
++					aBuffer[j + aBufferSize * 4] += s6 * pan[4];
++				}
++				break;
++			case 4: // 4->5, LFE as in 4->6
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					pan[3] += pani[3];
++					pan[4] += pani[4];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					float s3 = aScratch[aBufferSize * 2 + j];
++					float s4 = aScratch[aBufferSize * 3 + j];
++					aBuffer[j + 0] += s1 * pan[0];
++					aBuffer[j + aBufferSize] += s2 * pan[1];
++					aBuffer[j + aBufferSize * 2] += 0.25f * (s1 + s2 + s3 + s4) * pan[2];
++					aBuffer[j + aBufferSize * 3] += s3 * pan[3];
++					aBuffer[j + aBufferSize * 4] += s4 * pan[4];
++				}
++				break;
++			case 2: // 2->5, LFE = 0.5 (L + R) as in 2->6
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					pan[3] += pani[3];
++					pan[4] += pani[4];
++					float s1 = aScratch[j];
++					float s2 = aScratch[aBufferSize + j];
++					aBuffer[j + 0] += s1 * pan[0];
++					aBuffer[j + aBufferSize] += s2 * pan[1];
++					aBuffer[j + aBufferSize * 2] += 0.5f * (s1 + s2) * pan[2];
++					aBuffer[j + aBufferSize * 3] += s1 * pan[3];
++					aBuffer[j + aBufferSize * 4] += s2 * pan[4];
++				}
++				break;
++			case 1: // 1->5
++				for (j = 0; j < aSamplesToRead; j++)
++				{
++					pan[0] += pani[0];
++					pan[1] += pani[1];
++					pan[2] += pani[2];
++					pan[3] += pani[3];
++					pan[4] += pani[4];
++					float s = aScratch[j];
++					aBuffer[j + 0] += s * pan[0];
++					aBuffer[j + aBufferSize] += s * pan[1];
++					aBuffer[j + aBufferSize * 2] += s * pan[2];
++					aBuffer[j + aBufferSize * 3] += s * pan[3];
++					aBuffer[j + aBufferSize * 4] += s * pan[4];
++				}
++				break;
++			}
++			break;
+ 		case 6:
+ 			switch (aVoice->mChannels)
+ 			{
+@@ -1542,8 +1761,9 @@ namespace SoLoud
+ 					aBuffer[j + aBufferSize * 3] += 0.25f * (s1 + s2 + s3 + s4) * pan[3];
+ 					aBuffer[j + aBufferSize * 4] += 0.5f * (s1 + s3) * pan[4];
+ 					aBuffer[j + aBufferSize * 5] += 0.5f * (s2 + s4) * pan[5];
+-					aBuffer[j + aBufferSize * 6] += s3 * pan[4];
+-					aBuffer[j + aBufferSize * 7] += s4 * pan[5];
++					/* Vulkanstorm change (3p-soloud r6): upstream used pan[4] and pan[5] for the back pair. */
++					aBuffer[j + aBufferSize * 6] += s3 * pan[6];
++					aBuffer[j + aBufferSize * 7] += s4 * pan[7];
+ 				}
+ 				break;
+ 			case 2: // 2->8
+diff --git a/src/core/soloud_core_3d.cpp b/src/core/soloud_core_3d.cpp
+index 6894428..b4e316f 100644
+--- a/src/core/soloud_core_3d.cpp
++++ b/src/core/soloud_core_3d.cpp
+@@ -285,8 +285,9 @@ namespace SoLoud
+ 			for (j = 0; j < (signed)mChannels; j++)
+ 			{
+ 				float speakervol = (speaker[j].dot(pos) + 1) / 2;
++				/* Vulkanstorm change (3p-soloud r6): a null speaker (the LFE) gets 0, so positioned sounds never reach the subwoofer; upstream gave it 1. */
+ 				if (speaker[j].null())
+-					speakervol = 1;
++					speakervol = 0;
+ 				// Different speaker "focus" calculations to try, if the default "bleeds" too much..
+ 				//speakervol = (speakervol * speakervol + speakervol) / 2;
+ 				//speakervol = speakervol * speakervol;

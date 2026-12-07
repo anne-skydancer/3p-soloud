@@ -18,6 +18,14 @@ FetchContent_Declare(soloud_source
         "-DSOURCE_DIR=<SOURCE_DIR>"
         "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/miniaudio-device-selection.patch"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/ApplyPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+        "-DSOURCE_DIR=<SOURCE_DIR>"
+        "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/soloud-lfe-layouts.patch"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/ApplyPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}"
+        "-DSOURCE_DIR=<SOURCE_DIR>"
+        "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/patches/miniaudio-position-routing.patch"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/ApplyPatch.cmake"
 )
 FetchContent_MakeAvailable(soloud_source)
 
@@ -49,13 +57,22 @@ install(DIRECTORY "${soloud_source_SOURCE_DIR}/include/" DESTINATION include/sol
     FILES_MATCHING PATTERN "*.h")
 install(FILES "${soloud_source_SOURCE_DIR}/src/backend/miniaudio/miniaudio.h"
     DESTINATION include/soloud)
+# Vulkanstorm change (3p-soloud r6): dr_mp3.h, so the viewer can decode MP3 with the same
+# DR_MP3_FLOAT_OUTPUT and DR_MP3_NO_STDIO settings the library is compiled with (dr_impl.cpp).
+install(FILES "${soloud_source_SOURCE_DIR}/src/audiosource/wav/dr_mp3.h"
+    DESTINATION include/soloud)
 install(FILES "${soloud_source_SOURCE_DIR}/LICENSE" DESTINATION LICENSES RENAME soloud.txt)
 install(FILES "${soloud_source_SOURCE_DIR}/src/backend/miniaudio/miniaudio.h"
     DESTINATION LICENSES RENAME soloud-miniaudio.txt)
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt" DESTINATION .)
 
 if(BUILD_TESTING)
-    add_executable(soloud_callback_test tests/callback.cpp)
-    target_link_libraries(soloud_callback_test PRIVATE soloud)
+    foreach(test_name callback layout mix)
+        add_executable(soloud_${test_name}_test tests/${test_name}.cpp)
+        target_link_libraries(soloud_${test_name}_test PRIVATE soloud)
+        target_include_directories(soloud_${test_name}_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    endforeach()
     add_test(NAME soloud_callback_bounds COMMAND soloud_callback_test)
+    add_test(NAME soloud_speaker_layout COMMAND soloud_layout_test)
+    add_test(NAME soloud_mix_lfe COMMAND soloud_mix_test)
 endif()
