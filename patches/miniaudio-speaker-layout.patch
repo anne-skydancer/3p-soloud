@@ -1,9 +1,9 @@
 diff --git a/include/soloud_speaker_layout.h b/include/soloud_speaker_layout.h
 new file mode 100644
-index 0000000..353d85b
+index 0000000..e945de4
 --- /dev/null
 +++ b/include/soloud_speaker_layout.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,35 @@
 +/* Vulkanstorm change (3p-soloud r7): new file. Read-only access to the speaker layout the MiniAudio
 +   backend opened (patches/miniaudio-speaker-layout.patch). Plain types only: no miniaudio include.
 +   SPDX-License-Identifier: Zlib */
@@ -31,25 +31,46 @@ index 0000000..353d85b
 +
 +    // Copies the layout of the open MiniAudio device into *aOut. Returns false, leaving *aOut unchanged,
 +    // when no MiniAudio device is open (Null or NoSound backend, not initialised, after deinit) or aOut is null.
-+    // Thread contract: the snapshot is written only while the engine initialises and deinitialises; call this from the
-+    // thread that calls Soloud::init and Soloud::deinit, or when they cannot run at the same time.
++    // Always false in a build without the MiniAudio backend.
++    // Thread contract: safe to call from any thread, at any time, including while the engine initialises or
++    // deinitialises: a mutex guards the snapshot (the audio callback never touches it). The result is a copy.
++    // A false return means no MiniAudio device is open at that moment.
 +    bool soloud_get_speaker_layout(SoloudSpeakerLayout *aOut);
 +}
 +
 +#endif
 diff --git a/src/backend/miniaudio/soloud_miniaudio.cpp b/src/backend/miniaudio/soloud_miniaudio.cpp
-index 2b18a3f..9685407 100644
+index 2b18a3f..988d002 100644
 --- a/src/backend/miniaudio/soloud_miniaudio.cpp
 +++ b/src/backend/miniaudio/soloud_miniaudio.cpp
-@@ -45,6 +45,7 @@ namespace SoLoud
+@@ -27,8 +27,16 @@ distribution.
+ 
+ #if !defined(WITH_MINIAUDIO)
+ 
++#include "soloud_speaker_layout.h"
++
+ namespace SoLoud
+ {
++    /* Vulkanstorm change (3p-soloud r7): without the MiniAudio backend there is never a device. */
++    bool soloud_get_speaker_layout(SoloudSpeakerLayout *aOut)
++    {
++        return false;
++    }
++
+     result miniaudio_init(SoLoud::Soloud *aSoloud, unsigned int aFlags, unsigned int aSamplerate, unsigned int aBuffer)
+     {
+         return NOT_IMPLEMENTED;
+@@ -45,7 +53,9 @@ namespace SoLoud
  #define MA_NO_MP3
  #include "miniaudio.h"
  #include "soloud_miniaudio_plan.h"
 +#include "soloud_speaker_layout.h"
  #include <math.h>
++#include <mutex>
  
  namespace SoLoud
-@@ -56,6 +57,26 @@ namespace SoLoud
+ {
+@@ -56,6 +66,26 @@ namespace SoLoud
      /* Vulkanstorm change (3p-soloud r6): the layout plan (struct SoloudMiniaudioPlan, in soloud_miniaudio_plan.h) in use. */
      SoloudMiniaudioPlan gSoloudPlan = { 2, { 0, 1, 0, 0, 0, 0, 0, 0 }, { { 2, 0, 1 }, { -2, 0, 1 } }, true };
  
@@ -76,7 +97,7 @@ index 2b18a3f..9685407 100644
      /* Vulkanstorm change (3p-soloud r6): chooses the layout for a requested count and a device channel map. Pure: no device needed. */
      void soloud_miniaudio_plan(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, SoloudMiniaudioPlan *aPlan)
      {
-@@ -80,21 +101,7 @@ namespace SoLoud
+@@ -80,21 +110,7 @@ namespace SoLoud
          if (aDeviceChannels > MA_MAX_CHANNELS)
              aDeviceChannels = MA_MAX_CHANNELS;
          ma_channel standard[MA_MAX_CHANNELS];
@@ -99,34 +120,48 @@ index 2b18a3f..9685407 100644
          int at[MA_CHANNEL_POSITION_COUNT];
          for (unsigned int i = 0; i < MA_CHANNEL_POSITION_COUNT; i++)
              at[i] = -1;
-@@ -180,6 +187,36 @@ namespace SoLoud
+@@ -180,6 +196,50 @@ namespace SoLoud
          }
      }
  
 +    /* Vulkanstorm change (3p-soloud r7): the speaker layout snapshot behind soloud_get_speaker_layout (soloud_speaker_layout.h).
-+       Written only by miniaudio_init and soloud_miniaudio_deinit. */
++       The mutex guards the snapshot and its flag; the audio callback never touches either. */
++    static_assert(MA_MAX_CHANNELS <= 32 && sizeof(ma_channel) == 1, "SoloudSpeakerLayout::deviceMap holds up to 32 one-byte channels");
++    static std::mutex gSoloudSpeakerLayoutLock;
 +    static SoloudSpeakerLayout gSoloudSpeakerLayout;
 +    static bool gSoloudSpeakerLayoutValid = false;
 +
-+    void soloud_miniaudio_fill_layout(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, SoloudSpeakerLayout *aOut)
++    void soloud_miniaudio_fill_layout(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, const SoloudMiniaudioPlan &aPlan, SoloudSpeakerLayout *aOut)
 +    {
 +        if (aDeviceChannels > MA_MAX_CHANNELS)
 +            aDeviceChannels = MA_MAX_CHANNELS;
-+        SoloudMiniaudioPlan plan;
-+        soloud_miniaudio_plan(aRequested, aDeviceChannels, aDeviceMap, &plan);
 +        ma_channel standard[MA_MAX_CHANNELS];
 +        const ma_channel *map = soloud_miniaudio_used_map(aRequested, aDeviceChannels, aDeviceMap, standard);
 +        aOut->requested = aRequested;
 +        aOut->deviceChannels = aDeviceChannels;
 +        for (unsigned int i = 0; i < 32; i++)
 +            aOut->deviceMap[i] = (i < aDeviceChannels) ? (unsigned char)map[i] : 0;
-+        aOut->channels = plan.channels;
++        aOut->channels = aPlan.channels;
 +        for (unsigned int i = 0; i < 8; i++)
-+            aOut->route[i] = (i < plan.channels) ? plan.route[i] : 0;
++            aOut->route[i] = (i < aPlan.channels) ? aPlan.route[i] : 0;
++    }
++
++    void soloud_miniaudio_publish_layout(const SoloudSpeakerLayout &aLayout)
++    {
++        std::lock_guard<std::mutex> lock(gSoloudSpeakerLayoutLock);
++        gSoloudSpeakerLayout = aLayout;
++        gSoloudSpeakerLayoutValid = true;
++    }
++
++    void soloud_miniaudio_clear_layout()
++    {
++        std::lock_guard<std::mutex> lock(gSoloudSpeakerLayoutLock);
++        gSoloudSpeakerLayoutValid = false;
 +    }
 +
 +    bool soloud_get_speaker_layout(SoloudSpeakerLayout *aOut)
 +    {
++        std::lock_guard<std::mutex> lock(gSoloudSpeakerLayoutLock);
 +        if (!aOut || !gSoloudSpeakerLayoutValid)
 +            return false;
 +        *aOut = gSoloudSpeakerLayout;
@@ -136,26 +171,27 @@ index 2b18a3f..9685407 100644
      /* Vulkanstorm change (3p-soloud r6): the callback mixes straight into the output when the plan is the identity (the path
         the earlier patch had), and otherwise scatters SoLoud's channels to their device speakers. */
      void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
-@@ -225,6 +262,7 @@ namespace SoLoud
+@@ -225,6 +285,7 @@ namespace SoLoud
  
      static void soloud_miniaudio_deinit(SoLoud::Soloud *aSoloud)
      {
-+        gSoloudSpeakerLayoutValid = false; // Vulkanstorm change (3p-soloud r7)
++        soloud_miniaudio_clear_layout(); // Vulkanstorm change (3p-soloud r7)
          ma_device_uninit(&gDevice);
      }
  
-@@ -271,6 +309,9 @@ namespace SoLoud
+@@ -271,6 +332,10 @@ namespace SoLoud
              aSoloud->mBackendCleanupFunc = NULL;
              return UNKNOWN_ERROR;
          }
 +        /* Vulkanstorm change (3p-soloud r7): the snapshot for soloud_get_speaker_layout, taken once the device runs. */
-+        soloud_miniaudio_fill_layout(aChannels, deviceChannels, gDevice.playback.internalChannelMap, &gSoloudSpeakerLayout);
-+        gSoloudSpeakerLayoutValid = true;
++        SoloudSpeakerLayout layout;
++        soloud_miniaudio_fill_layout(aChannels, deviceChannels, gDevice.playback.internalChannelMap, gSoloudPlan, &layout);
++        soloud_miniaudio_publish_layout(layout);
          aSoloud->mBackendString = "MiniAudio";
          return 0;
      }
 diff --git a/src/backend/miniaudio/soloud_miniaudio_plan.h b/src/backend/miniaudio/soloud_miniaudio_plan.h
-index e48a0ef..7434530 100644
+index e48a0ef..b01d0e5 100644
 --- a/src/backend/miniaudio/soloud_miniaudio_plan.h
 +++ b/src/backend/miniaudio/soloud_miniaudio_plan.h
 @@ -4,6 +4,7 @@
@@ -166,13 +202,17 @@ index e48a0ef..7434530 100644
  
  namespace SoLoud
  {
-@@ -20,6 +21,9 @@ namespace SoLoud
+@@ -20,6 +21,13 @@ namespace SoLoud
      extern SoloudMiniaudioPlan gSoloudPlan;
      // Chooses the layout for a requested channel count (0 = automatic) and a device channel map. Pure.
      void soloud_miniaudio_plan(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, SoloudMiniaudioPlan *aPlan);
-+    // Vulkanstorm change (3p-soloud r7): fills the snapshot soloud_get_speaker_layout returns: the plan
-+    // for (aRequested, aDeviceChannels, aDeviceMap) and the map the plan used. Pure: no device needed.
-+    void soloud_miniaudio_fill_layout(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, SoloudSpeakerLayout *aOut);
++    // Vulkanstorm change (3p-soloud r7): fills the snapshot soloud_get_speaker_layout returns from the plan in
++    // use (aPlan, as chosen by soloud_miniaudio_plan) and the map that plan used. Pure: no device needed.
++    void soloud_miniaudio_fill_layout(unsigned int aRequested, unsigned int aDeviceChannels, const ma_channel *aDeviceMap, const SoloudMiniaudioPlan &aPlan, SoloudSpeakerLayout *aOut);
++    // Publishes a snapshot to soloud_get_speaker_layout, or withdraws it. The backend calls these on init and
++    // deinit (under the accessor's lock); they are public so the package tests can reach the published snapshot.
++    void soloud_miniaudio_publish_layout(const SoloudSpeakerLayout &aLayout);
++    void soloud_miniaudio_clear_layout();
      // The device data callback.
      void soloud_miniaudio_audiomixer(ma_device *pDevice, void *pOutput, const void *pInput, ma_uint32 frameCount);
  }

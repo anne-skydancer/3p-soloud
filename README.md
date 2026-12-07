@@ -25,7 +25,7 @@ by revision 6's position routing, below.)
 Device-selection globals must only be changed with the backend stopped or
 before initialization; the viewer serializes device restarts.
 
-## Altered version (package revision 6)
+## Altered version (package revisions 6 and 7)
 
 The library distributed by this package is an altered version of SoLoud, not the original
 (zlib licence, clause 2: altered source versions must be plainly marked as such). The code hunks
@@ -76,15 +76,19 @@ the same patch and included by the backend and the tests.
 
 `patches/miniaudio-speaker-layout.patch` (applied after the four above) adds a read-only accessor for
 the speaker layout the MiniAudio backend opened, so the viewer can log it: the new header
-`include/soloud/soloud_speaker_layout.h` (plain types, no miniaudio include) declares
+`soloud_speaker_layout.h` (source `include/soloud_speaker_layout.h`, installed as
+`include/soloud/soloud_speaker_layout.h`; plain types, no miniaudio include) declares
 `SoLoud::SoloudSpeakerLayout` and `bool SoLoud::soloud_get_speaker_layout(SoloudSpeakerLayout *)`.
 It returns false when no MiniAudio device is open (Null or NoSound backend, not initialised, after
 deinit). The snapshot holds the requested count, the device channel count, the device channel map
 (miniaudio `MA_CHANNEL_*` values) as the layout choice used it (a blank map is reported as the
-standard map that replaced it) and SoLoud's channel count and route. It is written only by init and
-deinit; call the accessor from the thread that initialises the engine. The code hunks carry the
-comment `Vulkanstorm change (3p-soloud r7)`. The `soloud_speaker_layout_test` test checks it
-without a device. No behaviour of earlier revisions changes.
+standard map that replaced it) and SoLoud's channel count and route. A mutex guards the snapshot,
+so the accessor may be called from any thread; the audio callback never touches it. The code hunks
+carry the comment `Vulkanstorm change (3p-soloud r7)`; the two `#include "soloud_speaker_layout.h"`
+lines (in `soloud_miniaudio.cpp` and `soloud_miniaudio_plan.h`) carry no comment of their own, and
+this README is their notice. The patch also changes `soloud_miniaudio_plan.h` and moves r6's
+blank-map block, unchanged, into the helper `soloud_miniaudio_used_map`. No behaviour of earlier
+revisions changes.
 
 `include/soloud/dr_mp3.h` is now installed. The library compiles dr_mp3 with `DR_MP3_FLOAT_OUTPUT`
 and `DR_MP3_NO_STDIO`; code that includes the header must define the same two macros first.
@@ -120,7 +124,9 @@ device maps, with the full speaker vector of every channel (the owner's cases, b
 substitution, mono, 7.1.4, blank maps); `soloud_mix_test` mixes on the Null backend at 3 and 5
 channels, bit for bit for stereo and mono 2D voices, for 4, 6 and 8-channel sources into 3 and 5
 outputs and 4 into 8, and checks that a positioned voice gives exactly 0 on the LFE at 3, 5, 6 and
-8 channels. `soloud_speaker_layout_test` checks the layout accessor and its snapshot fill (a 5.1 map with 5 requested, blank 4-channel maps, automatic, no device on the Null backend). They do not qualify live device output or all viewer audio features.
+8 channels. `soloud_speaker_layout_test` checks the layout accessor, its snapshot fill and the publish and clear
+of the snapshot (a 5.1 map with 5 requested, blank and null maps, automatic, no device on the Null
+backend). They do not qualify live device output or all viewer audio features.
 
 Linux uses GCC/Clang, CMake 3.24+, Make, Git and autobuild, with the same build
 commands. It produces position-independent `lib/release/libsoloud.a`; consumers
