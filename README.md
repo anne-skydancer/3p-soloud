@@ -72,6 +72,20 @@ its speaker-layout change, which passes the user's choice (0 = Automatic) to `So
 The plan type and function are declared in `src/backend/miniaudio/soloud_miniaudio_plan.h`, added by
 the same patch and included by the backend and the tests.
 
+## Package revision 7
+
+`patches/miniaudio-speaker-layout.patch` (applied after the four above) adds a read-only accessor for
+the speaker layout the MiniAudio backend opened, so the viewer can log it: the new header
+`include/soloud/soloud_speaker_layout.h` (plain types, no miniaudio include) declares
+`SoLoud::SoloudSpeakerLayout` and `bool SoLoud::soloud_get_speaker_layout(SoloudSpeakerLayout *)`.
+It returns false when no MiniAudio device is open (Null or NoSound backend, not initialised, after
+deinit). The snapshot holds the requested count, the device channel count, the device channel map
+(miniaudio `MA_CHANNEL_*` values) as the layout choice used it (a blank map is reported as the
+standard map that replaced it) and SoLoud's channel count and route. It is written only by init and
+deinit; call the accessor from the thread that initialises the engine. The code hunks carry the
+comment `Vulkanstorm change (3p-soloud r7)`. The `soloud_speaker_layout_test` test checks it
+without a device. No behaviour of earlier revisions changes.
+
 `include/soloud/dr_mp3.h` is now installed. The library compiles dr_mp3 with `DR_MP3_FLOAT_OUTPUT`
 and `DR_MP3_NO_STDIO`; code that includes the header must define the same two macros first.
 
@@ -97,7 +111,7 @@ version record. MiniAudio, NoSound, and the offline Null backend are enabled.
 Headers for unbuilt optional audio sources do not imply compiled support;
 the compiled sources are core, WAV/WAV-stream decoders, and these backends.
 
-Three headless tests run under CTest, without opening an audio device:
+Four headless tests run under CTest, without opening an audio device:
 `soloud_callback_test` invokes the real MiniAudio callback for 2 to 12 and 32 device channels
 (identity and scatter paths; per-channel values must arrive at the routed device speaker and
 nowhere else) with 0, 1, 1,024, 1,025 and 32,769 frame requests, checking guard samples, silence
@@ -106,7 +120,7 @@ device maps, with the full speaker vector of every channel (the owner's cases, b
 substitution, mono, 7.1.4, blank maps); `soloud_mix_test` mixes on the Null backend at 3 and 5
 channels, bit for bit for stereo and mono 2D voices, for 4, 6 and 8-channel sources into 3 and 5
 outputs and 4 into 8, and checks that a positioned voice gives exactly 0 on the LFE at 3, 5, 6 and
-8 channels. They do not qualify live device output or all viewer audio features.
+8 channels. `soloud_speaker_layout_test` checks the layout accessor and its snapshot fill (a 5.1 map with 5 requested, blank 4-channel maps, automatic, no device on the Null backend). They do not qualify live device output or all viewer audio features.
 
 Linux uses GCC/Clang, CMake 3.24+, Make, Git and autobuild, with the same build
 commands. It produces position-independent `lib/release/libsoloud.a`; consumers
